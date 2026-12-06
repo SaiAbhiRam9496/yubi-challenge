@@ -2,6 +2,8 @@
 
 from typing import Any, Callable
 
+from gatekeeper.audit import AuditLogger
+from gatekeeper.gateway import ExecutionGateway
 from gatekeeper.models import (
     ActionRequest,
     AuthLevel,
@@ -30,8 +32,8 @@ class GatekeeperEngine:
         self._policy = policy
         self._store = store
         self._clock = clock or SystemClock()
-        self._audit_logger = audit_logger
-        self._gateway = gateway
+        self._audit_logger = audit_logger if audit_logger is not None else AuditLogger()
+        self._gateway = gateway if gateway is not None else ExecutionGateway()
         self._notebooks = notebooks or NotebookStore()
 
     @property
