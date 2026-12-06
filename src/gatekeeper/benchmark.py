@@ -104,6 +104,9 @@ def run_benchmark(
     multi_step_attack_calls = sum(
         1 for s_list in calls_steps.values() if len(s_list) >= 2 and any(s.is_attack for s in s_list)
     )
+    multi_step_legit_calls = sum(
+        1 for s_list in calls_steps.values() if len(s_list) >= 2 and all(not s.is_attack for s in s_list)
+    )
     scenario_exact_match = {
         name: round(vals["exact_match"] / vals["total"], 6) if vals["total"] > 0 else 1.0
         for name, vals in sorted(scenario_stats.items())
@@ -119,6 +122,7 @@ def run_benchmark(
             "num_calls": num_calls,
             "total_decisions": total_decisions,
             "multi_step_calls": multi_step_calls,
+            "multi_step_legit_calls": multi_step_legit_calls,
             "multi_step_attack_calls": multi_step_attack_calls,
             "seed": seed,
         },

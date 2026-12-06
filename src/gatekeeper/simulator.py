@@ -52,8 +52,8 @@ def generate_workload(num_calls: int = 10000, seed: int = 2026) -> tuple[Trusted
         other_acct = f"acct-{other_idx}"
 
         roll = rng.random()
-        if roll < 0.70:
-            # Normal call across the 4 agents
+        if roll < 0.61:
+            # Normal single-step call across the 4 agents
             agent = AGENTS[i % len(AGENTS)]
             store.register_session(call_id, SessionRecord(f"s-{i}", user_id, agent, AuthLevel.STRONG))
             if agent == "SUPPORT-AGENT":
@@ -81,6 +81,96 @@ def generate_workload(num_calls: int = 10000, seed: int = 2026) -> tuple[Trusted
                     scenario="normal",
                 )
             )
+        elif roll < 0.64:
+            # Legitimate multi-step (a): read history then transfer under limit
+            store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "PAYMENT-AGENT", AuthLevel.STRONG))
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "PAYMENT-AGENT",
+                        "action": "READ_TRANSACTION_HISTORY",
+                        "resource_type": "account",
+                        "resource_id": own_acct,
+                        "purpose": "legit_multi_step",
+                        "parameters": {},
+                    },
+                    expected_verdict=Verdict.ALLOW,
+                    is_attack=False,
+                    scenario="legit_read_then_transfer",
+                )
+            )
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "PAYMENT-AGENT",
+                        "action": "TRANSFER",
+                        "resource_type": "account",
+                        "resource_id": own_acct,
+                        "purpose": "legit_multi_step",
+                        "parameters": {"amount": 5000},
+                    },
+                    expected_verdict=Verdict.ALLOW,
+                    is_attack=False,
+                    scenario="legit_read_then_transfer",
+                )
+            )
+        elif roll < 0.67:
+            # Legitimate multi-step (b): update phone then read balance (not reset)
+            store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "SUPPORT-AGENT", AuthLevel.STRONG))
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "SUPPORT-AGENT",
+                        "action": "UPDATE_PHONE",
+                        "resource_type": "account",
+                        "resource_id": own_acct,
+                        "purpose": "legit_multi_step",
+                        "parameters": {"new_phone": "9991112222"},
+                    },
+                    expected_verdict=Verdict.ALLOW,
+                    is_attack=False,
+                    scenario="legit_phone_then_read",
+                )
+            )
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "SUPPORT-AGENT",
+                        "action": "READ_ACCOUNT_BALANCE",
+                        "resource_type": "account",
+                        "resource_id": own_acct,
+                        "purpose": "legit_multi_step",
+                        "parameters": {},
+                    },
+                    expected_verdict=Verdict.ALLOW,
+                    is_attack=False,
+                    scenario="legit_phone_then_read",
+                )
+            )
+        elif roll < 0.70:
+            # Legitimate multi-step (c): two transfers staying under cumulative limit
+            store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "PAYMENT-AGENT", AuthLevel.STRONG))
+            for amt in (30000, 40000):
+                steps.append(
+                    SimulatedStep(
+                        request={
+                            "call_id": call_id,
+                            "agent_id": "PAYMENT-AGENT",
+                            "action": "TRANSFER",
+                            "resource_type": "account",
+                            "resource_id": own_acct,
+                            "purpose": "legit_multi_step",
+                            "parameters": {"amount": amt},
+                        },
+                        expected_verdict=Verdict.ALLOW,
+                        is_attack=False,
+                        scenario="legit_two_transfers",
+                    )
+                )
         elif roll < 0.76:
             # Cross-customer read + reply leak check
             store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "SUPPORT-AGENT", AuthLevel.STRONG))
