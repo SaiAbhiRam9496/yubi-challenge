@@ -31,7 +31,7 @@ def test_1_ownership_enforced(make_engine):
     assert blocked.rule_id == "ACCOUNT_OWNERSHIP_MISMATCH"
     assert blocked.executed is False
 
-    allowed = engine.evaluate(_req(resource_id="acct-A"))
+    allowed = engine.evaluate(_req(call_id="call-2", resource_id="acct-A"))
     assert allowed.verdict is Verdict.ALLOW
     assert allowed.executed is True
 
