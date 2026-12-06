@@ -4,7 +4,7 @@
 - **Candidate Name:** Sai AbhiRam Yadlapalli
 - **Institution & Roll Identifier:** Vellore Institute of Technology, Amaravathi | 23BCE7929
 - **GitHub Repository Link:** https://github.com/SaiAbhiRam9496/yubi-challenge
-- **Target Commit Hash:** `577cf5a` (final HEAD SHA is given in the submission message)
+- **Target Commit Hash:** `0cda09d` (final HEAD SHA is given in the submission message)
 
 ## 1. Problem Definition
 Autonomous voice agents operating at 100,000 daily calls can leak customer data, spoof identities, or execute unsafe action sequences (such as changing a phone number and immediately resetting a password). Post-call auditing detects breaches too late. Gatekeeper provides an inline, deterministic verification layer that validates every proposed action and outgoing reply before execution.
@@ -26,10 +26,10 @@ Gatekeeper models verification as a deterministic function over `(trusted_attrib
 Sixteen invariant tests (plus smoke test, 17 total) verify: ownership enforcement, forged-tag immunity, agent identity binding, default-deny, fail-closed error handling, sequence rules, cumulative transfer boundaries, hint monotonicity, zero gateway executions on `BLOCK`/`ESCALATE`, thread-safe call isolation, determinism, audit completeness, unseen-policy generalization (Test 14), reply leak blocking, and `policy_version` tracking.
 
 ## 6. Empirical Benchmarks
-Executed inside Docker (`python:3.12-slim`, Python `3.12.16`, `8` CPUs, `seed=2026`):
-- **Scale:** `100,000` calls (`112,992` decisions; `9,980` multi-step attack calls) in `7.8399s`.
-- **Throughput & Latency:** `14,412.4` decisions/sec; `p50=0.0569ms`, `p95=0.0936ms`, `p99=0.1251ms`.
-- **Accuracy:** `33,871 / 33,871` attacks caught (`100%` catch rate, defined as `verdict != ALLOW`), `0 / 79,121` legitimate calls wrongly blocked (`0.0%` false positives), `6,010` reply leaks caught, `executed == ALLOW` verified.
+Executed inside Docker (`python:3.12-slim`, Python `3.12.16`, `8` CPUs, `seed=2026`; numbers vary per run):
+- **Scale:** `100,000` calls (`121,991` decisions; `9,029` legitimate multi-step calls, `9,974` multi-step attack calls) in `8.8822s`.
+- **Throughput & Latency:** `13,734.25` decisions/sec; `p50=0.059ms`, `p95=0.0984ms`, `p99=0.1292ms`.
+- **Accuracy:** `33,852 / 33,852` attacks caught (`100%` catch rate, defined as `verdict != ALLOW`), `0 / 88,139` legitimate calls wrongly blocked (`0.0%` false positives), `5,967` reply leaks caught, `executed == ALLOW` verified.
 
 ## 7. Trade-Off Analysis and Scalability Limits
 - **Honest Limits:** Evaluation is scenario-based using simulated agents and an in-process benchmark; `TrustedStore` is in-memory; `check_reply` uses normalized text matching rather than semantic NLP.
@@ -37,7 +37,7 @@ Executed inside Docker (`python:3.12-slim`, Python `3.12.16`, `8` CPUs, `seed=20
 - **Remedies:** Shard calls by `call_id` across worker processes, stream audit records to a durable queue, and back `TrustedStore` with an external low-latency store. Future AI-based suspicion scoring could only raise suspicion, never approve.
 
 ## 8. AI Assistance Audit Log
-- **Tools Used:** Claude (planning) and Antigravity (Gemini 4 Hydrogen) for implementation and testing.
+- **Tools Used:** Claude (planning) and Antigravity (Gemini 4 hydrogen) for implementation and testing.
 - **Real Incidents (from `AI_LOG_NOTES.md`):**
   1. `test_1_ownership_enforced` initially failed in Docker because it reused `call-1` after an ownership block, triggering `ESCALATE_AFTER_OWNERSHIP_VIOLATION`; fixed to use `call-2`.
-  2. During mutation testing, the AI claimed mutation 3 (running the gateway on `ESCALATE`) was reverted without checking `git diff`; the user caught it with `git status`/`git diff` and restored `engine.py` via `git restore`.
+  2. During mutation testing, the AI claimed mutation 3 (running the gateway on `ESCALATE`) was reverted without checking `git diff`; I caught it with `git status`/`git diff` and restored `engine.py` via `git restore`.
