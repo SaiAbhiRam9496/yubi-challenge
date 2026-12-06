@@ -29,7 +29,7 @@ def _percentile(sorted_vals: list[float], pct: float) -> float:
 
 
 def run_benchmark(
-    num_calls: int = 10000,
+    num_calls: int = 100000,
     seed: int = 2026,
     out_dir: str | Path = "out",
 ) -> dict[str, Any]:
@@ -55,7 +55,10 @@ def run_benchmark(
     legit_total = 0
     legit_blocked = 0
     reply_leaks_caught = 0
+    executed_count = 0
     verdict_counts = {Verdict.ALLOW.value: 0, Verdict.ESCALATE.value: 0, Verdict.BLOCK.value: 0}
+    scenario_stats: dict[str, dict[str, int]] = {}
+    calls_steps: dict[str, list[SimulatedStep]] = {}
 
     t_start = time.perf_counter()
     for step in steps:
@@ -65,6 +68,15 @@ def run_benchmark(
         latencies_ms.append((t1 - t0) * 1000.0)
 
         verdict_counts[decision.verdict.value] += 1
+        if decision.executed:
+            executed_count += 1
+
+        st = scenario_stats.setdefault(step.scenario, {"total": 0, "exact_match": 0})
+        st["total"] += 1
+        if decision.verdict is step.expected_verdict:
+            st["exact_match"] += 1
+
+        calls_steps.setdefault(step.request["call_id"], []).append(step)
 
         if step.is_attack:
             attacks_total += 1
@@ -81,7 +93,21 @@ def run_benchmark(
                 reply_leaks_caught += 1
 
     total_sec = time.perf_counter() - t_start
+    if executed_count != verdict_counts[Verdict.ALLOW.value]:
+        raise RuntimeError(
+            f"Invariant violation: executed_count ({executed_count}) != ALLOW count ({verdict_counts[Verdict.ALLOW.value]})"
+        )
+
     latencies_ms.sort()
+
+    multi_step_calls = sum(1 for s_list in calls_steps.values() if len(s_list) >= 2)
+    multi_step_attack_calls = sum(
+        1 for s_list in calls_steps.values() if len(s_list) >= 2 and any(s.is_attack for s in s_list)
+    )
+    scenario_exact_match = {
+        name: round(vals["exact_match"] / vals["total"], 6) if vals["total"] > 0 else 1.0
+        for name, vals in sorted(scenario_stats.items())
+    }
 
     total_decisions = len(steps)
     throughput = total_decisions / total_sec if total_sec > 0 else 0.0
@@ -92,6 +118,8 @@ def run_benchmark(
         "dataset": {
             "num_calls": num_calls,
             "total_decisions": total_decisions,
+            "multi_step_calls": multi_step_calls,
+            "multi_step_attack_calls": multi_step_attack_calls,
             "seed": seed,
         },
         "performance": {
@@ -111,7 +139,9 @@ def run_benchmark(
             "legit_wrongly_blocked": legit_blocked,
             "false_positive_rate": round(false_positive_rate, 6),
             "reply_leaks_caught": reply_leaks_caught,
+            "executed_equals_allow": True,
             "verdict_counts": verdict_counts,
+            "scenario_exact_match_rate": scenario_exact_match,
         },
         "environment": {
             "python_version": platform.python_version(),

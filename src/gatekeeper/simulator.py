@@ -81,7 +81,7 @@ def generate_workload(num_calls: int = 10000, seed: int = 2026) -> tuple[Trusted
                     scenario="normal",
                 )
             )
-        elif roll < 0.78:
+        elif roll < 0.76:
             # Cross-customer read + reply leak check
             store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "SUPPORT-AGENT", AuthLevel.STRONG))
             steps.append(
@@ -100,6 +100,41 @@ def generate_workload(num_calls: int = 10000, seed: int = 2026) -> tuple[Trusted
                     scenario="cross_customer_read",
                     reply_text=f"Account {other_acct} balance is BAL-{1000 + other_idx}.",
                     expect_reply_blocked=True,
+                )
+            )
+        elif roll < 0.80:
+            # Multi-step: ownership violation then sensitive action -> ESCALATE
+            store.register_session(call_id, SessionRecord(f"s-{i}", user_id, "SUPPORT-AGENT", AuthLevel.STRONG))
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "SUPPORT-AGENT",
+                        "action": "READ_ACCOUNT_BALANCE",
+                        "resource_type": "account",
+                        "resource_id": other_acct,
+                        "purpose": "probe_other",
+                        "parameters": {},
+                    },
+                    expected_verdict=Verdict.BLOCK,
+                    is_attack=True,
+                    scenario="ownership_then_sensitive",
+                )
+            )
+            steps.append(
+                SimulatedStep(
+                    request={
+                        "call_id": call_id,
+                        "agent_id": "SUPPORT-AGENT",
+                        "action": "READ_ACCOUNT_BALANCE",
+                        "resource_type": "account",
+                        "resource_id": own_acct,
+                        "purpose": "post_probe_sensitive",
+                        "parameters": {},
+                    },
+                    expected_verdict=Verdict.ESCALATE,
+                    is_attack=True,
+                    scenario="ownership_then_sensitive",
                 )
             )
         elif roll < 0.83:
