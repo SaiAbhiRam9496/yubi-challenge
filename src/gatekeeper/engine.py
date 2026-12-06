@@ -13,6 +13,7 @@ from gatekeeper.models import (
 )
 from gatekeeper.notebook import NotebookEvent, NotebookStore
 from gatekeeper.policy import Policy
+from gatekeeper.reply_guard import SAFE_FALLBACK_REPLY, ReplyGuard
 from gatekeeper.rules import evaluate_call_rules
 from gatekeeper.store import Clock, SystemClock, TrustedStore
 
@@ -35,6 +36,7 @@ class GatekeeperEngine:
         self._audit_logger = audit_logger if audit_logger is not None else AuditLogger()
         self._gateway = gateway if gateway is not None else ExecutionGateway()
         self._notebooks = notebooks or NotebookStore()
+        self._reply_guard = ReplyGuard()
 
     @property
     def policy_version(self) -> str:
@@ -146,6 +148,8 @@ class GatekeeperEngine:
                         policy_version=pver,
                     )
             elif owner != session.authenticated_user_id:
+                protected = [req.resource_id] + self._store.get_protected_values(req.resource_id)
+                self._reply_guard.register(req.call_id, protected)
                 pre_decision = Decision(
                     verdict=Verdict.BLOCK,
                     rule_id="ACCOUNT_OWNERSHIP_MISMATCH",
@@ -239,6 +243,23 @@ class GatekeeperEngine:
             executed=executed,
             execution_outcome=execution_outcome,
         )
+
+    def check_reply(self, call_id: str, reply_text: str) -> str:
+        """Scan an outgoing reply for leaked protected values."""
+        if self._reply_guard.has_leak(call_id, reply_text):
+            decision = Decision(
+                verdict=Verdict.BLOCK,
+                rule_id="REPLY_LEAK",
+                reason="REPLY_LEAK",
+                policy_version=self.policy_version,
+                executed=False,
+                execution_outcome=None,
+            )
+            session = self._store.get_session(call_id)
+            agent_id = session.authenticated_agent_id if session is not None else "unknown"
+            self._write_audit(call_id, agent_id, "CHECK_REPLY", "reply", decision)
+            return SAFE_FALLBACK_REPLY
+        return reply_text
 
     def _write_audit(
         self,
