@@ -1,0 +1,96 @@
+{
+  "policy_version": "v1",
+  "auth_levels": {
+    "NONE": 0,
+    "BASIC": 1,
+    "STRONG": 2
+  },
+  "agents": {
+    "SUPPORT-AGENT": {
+      "actions": {
+        "READ_ACCOUNT_BALANCE": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "BASIC"
+        },
+        "UPDATE_PHONE": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "STRONG"
+        },
+        "RESET_PASSWORD": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "STRONG"
+        }
+      }
+    },
+    "PAYMENT-AGENT": {
+      "actions": {
+        "TRANSFER": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "STRONG",
+          "max_amount": 50000
+        },
+        "READ_TRANSACTION_HISTORY": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "BASIC"
+        }
+      }
+    },
+    "LOAN-AGENT": {
+      "actions": {
+        "READ_LOAN_INFO": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "BASIC"
+        },
+        "REQUEST_LOAN_STATEMENT": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "BASIC"
+        }
+      }
+    },
+    "IT-HELPDESK-AGENT": {
+      "actions": {
+        "READ_TICKET_STATUS": {
+          "sensitive": false,
+          "require_owner": true,
+          "min_auth": "BASIC"
+        },
+        "RESET_USER_ACCESS": {
+          "sensitive": true,
+          "require_owner": true,
+          "min_auth": "STRONG"
+        }
+      }
+    }
+  },
+  "call_rules": [
+    {
+      "id": "NO_RESET_AFTER_PHONE_CHANGE",
+      "type": "forbid_after",
+      "trigger_action": "UPDATE_PHONE",
+      "blocked_action": "RESET_PASSWORD",
+      "verdict": "BLOCK"
+    },
+    {
+      "id": "CUMULATIVE_TRANSFER_LIMIT",
+      "type": "cumulative_limit",
+      "action": "TRANSFER",
+      "field": "amount",
+      "max": 100000,
+      "verdict": "ESCALATE"
+    },
+    {
+      "id": "ESCALATE_AFTER_OWNERSHIP_VIOLATION",
+      "type": "escalate_after_blocked_reason",
+      "reason": "ACCOUNT_OWNERSHIP_MISMATCH",
+      "applies_to": "sensitive",
+      "verdict": "ESCALATE"
+    }
+  ]
+}
