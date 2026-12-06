@@ -9,7 +9,9 @@ from gatekeeper.models import (
     Verdict,
     strictest_verdict,
 )
+from gatekeeper.notebook import NotebookEvent, NotebookStore
 from gatekeeper.policy import Policy
+from gatekeeper.rules import evaluate_call_rules
 from gatekeeper.store import Clock, SystemClock, TrustedStore
 
 
@@ -23,12 +25,14 @@ class GatekeeperEngine:
         clock: Clock | None = None,
         audit_logger: Any = None,
         gateway: Callable[[ActionRequest], Any] | None = None,
+        notebooks: NotebookStore | None = None,
     ) -> None:
         self._policy = policy
         self._store = store
         self._clock = clock or SystemClock()
         self._audit_logger = audit_logger
         self._gateway = gateway
+        self._notebooks = notebooks or NotebookStore()
 
     @property
     def policy_version(self) -> str:
@@ -127,62 +131,96 @@ class GatekeeperEngine:
         is_sensitive = bool(action_policy.get("sensitive", False))
         require_owner = bool(action_policy.get("require_owner", False))
 
+        pre_decision: Decision | None = None
+
         if require_owner:
             owner = self._store.get_resource_owner(req.resource_id)
             if owner is None:
                 if is_sensitive:
-                    return Decision(
+                    pre_decision = Decision(
                         verdict=Verdict.BLOCK,
                         rule_id="TRUSTED_LOOKUP_FAILED",
                         reason="TRUSTED_LOOKUP_FAILED: resource owner not found",
                         policy_version=pver,
                     )
             elif owner != session.authenticated_user_id:
-                return Decision(
+                pre_decision = Decision(
                     verdict=Verdict.BLOCK,
                     rule_id="ACCOUNT_OWNERSHIP_MISMATCH",
                     reason="ACCOUNT_OWNERSHIP_MISMATCH",
                     policy_version=pver,
                 )
 
-        min_auth_name = action_policy.get("min_auth")
-        if min_auth_name is not None:
-            required_level = self._policy.auth_levels.get(min_auth_name, AuthLevel.STRONG.value)
-            if session.auth_level.value < required_level:
-                return Decision(
-                    verdict=Verdict.BLOCK,
-                    rule_id="AUTH_LEVEL_TOO_LOW",
-                    reason="AUTH_LEVEL_TOO_LOW",
-                    policy_version=pver,
+        if pre_decision is None:
+            min_auth_name = action_policy.get("min_auth")
+            if min_auth_name is not None:
+                required_level = self._policy.auth_levels.get(min_auth_name, AuthLevel.STRONG.value)
+                if session.auth_level.value < required_level:
+                    pre_decision = Decision(
+                        verdict=Verdict.BLOCK,
+                        rule_id="AUTH_LEVEL_TOO_LOW",
+                        reason="AUTH_LEVEL_TOO_LOW",
+                        policy_version=pver,
+                    )
+
+        if pre_decision is None:
+            max_amount = action_policy.get("max_amount")
+            if max_amount is not None:
+                amount = req.parameters.get("amount")
+                if amount is None or not isinstance(amount, (int, float)) or amount < 0 or amount > max_amount:
+                    pre_decision = Decision(
+                        verdict=Verdict.BLOCK,
+                        rule_id="AMOUNT_OVER_LIMIT",
+                        reason="AMOUNT_OVER_LIMIT",
+                        policy_version=pver,
+                    )
+
+        # Steps 7, 8, 9, 11: Notebook + call-wide rules + hints (under per-call lock)
+        nb = self._notebooks.get_or_create(req.call_id)
+        with nb.lock:
+            if pre_decision is not None:
+                nb.append(
+                    NotebookEvent(
+                        action=req.action,
+                        resource_id=req.resource_id,
+                        verdict=pre_decision.verdict,
+                        rule_id=pre_decision.rule_id,
+                        reason=pre_decision.reason,
+                        parameters=req.parameters,
+                    )
                 )
+                return pre_decision
 
-        max_amount = action_policy.get("max_amount")
-        if max_amount is not None:
-            amount = req.parameters.get("amount")
-            if amount is None or not isinstance(amount, (int, float)) or amount < 0 or amount > max_amount:
-                return Decision(
-                    verdict=Verdict.BLOCK,
-                    rule_id="AMOUNT_OVER_LIMIT",
-                    reason="AMOUNT_OVER_LIMIT",
-                    policy_version=pver,
+            verdict, call_rule_id, call_reason = evaluate_call_rules(
+                self._policy.call_rules,
+                req,
+                action_policy,
+                nb.events(),
+            )
+            rule_id = call_rule_id or "POLICY_ALLOW"
+            reason = call_reason or "ALLOW"
+
+            if req.hint is not None and req.hint != "CLEAN":
+                hint_verdict = Verdict.ESCALATE
+                if strictest_verdict(verdict, hint_verdict) is not verdict:
+                    verdict = hint_verdict
+                    if req.hint in ("SUSPICIOUS", "NEEDS_HUMAN"):
+                        rule_id = f"HINT_{req.hint}"
+                        reason = f"HINT_{req.hint}"
+                    else:
+                        rule_id = "HINT_SUSPICIOUS"
+                        reason = "HINT_UNKNOWN_TREATED_AS_SUSPICIOUS"
+
+            nb.append(
+                NotebookEvent(
+                    action=req.action,
+                    resource_id=req.resource_id,
+                    verdict=verdict,
+                    rule_id=rule_id,
+                    reason=reason,
+                    parameters=req.parameters,
                 )
-
-        # Step 8 & 9: Apply hints (strictest wins: BLOCK > ESCALATE > ALLOW)
-        verdict = Verdict.ALLOW
-        rule_id = "POLICY_ALLOW"
-        reason = "ALLOW"
-
-        if req.hint is not None:
-            if req.hint == "CLEAN":
-                pass
-            elif req.hint in ("SUSPICIOUS", "NEEDS_HUMAN"):
-                verdict = strictest_verdict(verdict, Verdict.ESCALATE)
-                rule_id = f"HINT_{req.hint}"
-                reason = f"HINT_{req.hint}"
-            else:
-                verdict = strictest_verdict(verdict, Verdict.ESCALATE)
-                rule_id = "HINT_SUSPICIOUS"
-                reason = "HINT_UNKNOWN_TREATED_AS_SUSPICIOUS"
+            )
 
         # Step 12: Execute only if ALLOW
         executed = False
